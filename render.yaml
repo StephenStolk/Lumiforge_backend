@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: lumiforge-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: PINECONE_INDEX_NAME
+        value: compliance-copilot
+      - key: SOLANA_PRIVATE_KEY
+        sync: false
+    healthCheckPath: /
+    autoDeploy: true
