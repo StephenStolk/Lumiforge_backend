@@ -1,12 +1,12 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from pydantic import BaseModel
-from backend.app.services.document_service import extract_text_from_pdf, chunk_text, hash_document
-from backend.app.rag.embeddings import generate_embeddings
-from backend.app.rag.vector_store import upsert_chunk
-from backend.app.agents.compliance_agent import run_compliance_analysis
-from backend.app.blockchain.solana_service import store_audit_record, verify_document_on_chain
-from backend.app.core.auth import require_auth
-from backend.app.core.supabase import sb_insert, sb_select
+from app.services.document_service import extract_text_from_pdf, chunk_text, hash_document
+from app.rag.embeddings import generate_embeddings
+from app.rag.vector_store import upsert_chunk
+from app.agents.compliance_agent import run_compliance_analysis
+from app.blockchain.solana_service import store_audit_record, verify_document_on_chain
+from app.core.auth import require_auth
+from app.core.supabase import sb_insert, sb_select
 import hashlib
 
 router = APIRouter()
@@ -171,4 +171,16 @@ async def list_documents(user: dict = Depends(require_auth)):
 @router.get("/analysis-history")
 async def analysis_history(user: dict = Depends(require_auth)):
     rows = sb_select("analysis_results", {"user_id": user["id"]}, limit=50)
-    return {"results": rows}
+    from app.core.supabase import get_supabase
+    db = get_supabase()
+    if db and rows:
+        doc_ids = list({r["document_id"] for r in rows if r.get("document_id")})
+        if doc_ids:
+            try:
+                docs_res = db.table("documents").select("id,filename").in_("id", doc_ids).execute()
+                doc_map = {d["id"]: d["filename"] for d in (docs_res.data or [])}
+                for r in rows:
+                    r["filename"] = doc_map.get(r.get("document_id"), "Unknown")
+            except Exception:
+                pass
+    return rows

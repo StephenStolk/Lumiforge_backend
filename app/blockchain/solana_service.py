@@ -18,7 +18,7 @@ from solders.transaction import Transaction
 from solders.message import Message
 from solders.instruction import Instruction, AccountMeta
 
-from backend.app.core.config import settings
+from app.core.config import settings
 
 client = Client(settings.solana_rpc_url)
 

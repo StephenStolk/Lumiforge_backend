@@ -1,5 +1,5 @@
 from openai import OpenAI
-from backend.app.core.config import settings
+from app.core.config import settings
 
 # OpenRouter supports embeddings via the same OpenAI-compatible endpoint
 embedding_client = OpenAI(

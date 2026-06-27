@@ -5,9 +5,9 @@
 from fastapi import APIRouter, Depends, Query
 from typing import Optional
 from datetime import datetime
-from backend.app.core.deps import get_current_user
-from backend.app.core.schema import IncidentCreate, IncidentUpdate
-from backend.app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
+from app.core.deps import get_current_user
+from app.core.schema import IncidentCreate, IncidentUpdate
+from app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
 
 router = APIRouter()
 

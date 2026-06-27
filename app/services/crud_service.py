@@ -1,4 +1,4 @@
-from backend.app.core.supabase import sb_insert, sb_select, sb_update, sb_delete, get_supabase
+from app.core.supabase import sb_insert, sb_select, sb_update, sb_delete, get_supabase
 from fastapi import HTTPException
 
 

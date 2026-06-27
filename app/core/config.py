@@ -21,7 +21,6 @@ class Settings(BaseSettings):
     # Supabase — supabase_service_key is what supabase.py reads
     supabase_url: str = ""
     supabase_service_key: str = ""   # was "supabase_key" — fixed to match supabase.py
-    supabase_anon_key: str = "" 
 
     # Solana
     solana_rpc_url: str = "https://api.devnet.solana.com"
