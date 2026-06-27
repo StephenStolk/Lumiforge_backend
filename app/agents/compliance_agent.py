@@ -8,8 +8,8 @@ Resilience:
   - 5-model fallback chain ending with openrouter/free
 """
 from openai import OpenAI
-from app.core.config import settings
-from app.rag.retriever import retrieve_relevant_chunks
+from backend.app.core.config import settings
+from backend.app.rag.retriever import retrieve_relevant_chunks
 import json
 import re
 import time

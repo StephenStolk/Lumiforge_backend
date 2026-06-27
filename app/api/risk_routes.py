@@ -1,69 +1,61 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from typing import Optional, List
-from datetime import datetime
-from app.core.supabase import sb_insert, sb_select, sb_update
-from app.core.auth import require_auth
-import uuid
 
-risk_router = APIRouter(tags=["Risk Management"])
-_store: dict = {}  # in-memory fallback
+# risk_router = APIRouter(tags=["Risk Management"])
+# _store: dict = {}  # in-memory fallback
 
-class Risk(BaseModel):
-    title: str
-    description: str = ""
-    category: str = "Technical"
-    likelihood: int = 3
-    impact: int = 3
-    owner: str = ""
-    frameworks: List[str] = []
-    linked_controls: List[str] = []
+from fastapi import APIRouter, Depends, Query
+from typing import Optional
+from backend.app.core.deps import get_current_user
+from backend.app.core.schema import RiskCreate, RiskUpdate
+from backend.app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
 
-@risk_router.post("/")
-async def create_risk(risk: Risk, user: dict = Depends(require_auth)):
-    risk_id = str(uuid.uuid4())
-    score = risk.likelihood * risk.impact
-    severity = "CRITICAL" if score >= 20 else "HIGH" if score >= 12 else "MEDIUM" if score >= 6 else "LOW"
-    record = {
-        "id": risk_id, "user_id": user["id"],
-        "created_at": datetime.now().isoformat(),
-        "status": "open", "risk_score": score, "severity": severity,
-        **risk.dict()
-    }
-    persisted = sb_insert("risks", record)
-    if not persisted:
-        _store[risk_id] = record
-    return record
+router = APIRouter()
 
-@risk_router.get("/")
-async def list_risks(status: Optional[str] = None, user: dict = Depends(require_auth)):
-    rows = sb_select("risks", {"user_id": user["id"]})
-    items = rows if rows else list(_store.values())
-    if status:
-        items = [r for r in items if r.get("status") == status]
-    by_sev = {}
-    for r in items:
-        s = r.get("severity", "MEDIUM")
-        by_sev[s] = by_sev.get(s, 0) + 1
-    return {"risks": items, "total": len(items), "by_severity": by_sev}
+SEVERITY_BANDS = [
+    (1, 4, "LOW"),
+    (5, 9, "MEDIUM"),
+    (10, 16, "HIGH"),
+    (17, 25, "CRITICAL"),
+]
 
-@risk_router.put("/{risk_id}")
-async def update_risk(risk_id: str, data: dict, user: dict = Depends(require_auth)):
-    updated = sb_update("risks", risk_id, data)
-    if updated:
-        return updated
-    if risk_id in _store:
-        _store[risk_id].update(data)
-        return _store[risk_id]
-    return {"error": "Risk not found"}
+def calculate_severity(score: int) -> str:
+    for low, high, label in SEVERITY_BANDS:
+        if low <= score <= high:
+            return label
+    return "LOW"
 
-@risk_router.get("/heatmap")
-async def risk_heatmap(user: dict = Depends(require_auth)):
-    rows = sb_select("risks", {"user_id": user["id"]})
-    items = rows if rows else list(_store.values())
-    matrix = [[0]*5 for _ in range(5)]
-    for r in items:
-        l = min(int(r.get("likelihood", 3)), 5) - 1
-        i = min(int(r.get("impact", 3)), 5) - 1
-        matrix[l][i] += 1
-    return {"matrix": matrix, "risks": items}
+@router.post("/risks")
+async def create_risk(risk: RiskCreate, current_user: dict = Depends(get_current_user)):
+    risk_score = risk.likelihood * risk.impact
+    severity = calculate_severity(risk_score)
+    data = risk.model_dump()
+    data["risk_score"] = risk_score
+    data["severity"] = severity
+    return create_record("risks", current_user["id"], data)
+
+@router.get("/risks")
+async def get_risks(
+    status: Optional[str] = Query(None),
+    current_user: dict = Depends(get_current_user)
+):
+    filters = {"status": status} if status else {}
+    return list_records("risks", current_user["id"], extra_filters=filters)
+
+@router.get("/risks/{risk_id}")
+async def get_risk(risk_id: str, current_user: dict = Depends(get_current_user)):
+    return get_record("risks", current_user["id"], risk_id)
+
+@router.patch("/risks/{risk_id}")
+async def update_risk(risk_id: str, risk: RiskUpdate, current_user: dict = Depends(get_current_user)):
+    data = risk.model_dump(exclude_unset=True)
+    if "likelihood" in data or "impact" in data:
+        existing = get_record("risks", current_user["id"], risk_id)
+        likelihood = data.get("likelihood", existing["likelihood"])
+        impact = data.get("impact", existing["impact"])
+        data["risk_score"] = likelihood * impact
+        data["severity"] = calculate_severity(data["risk_score"])
+    return update_record("risks", current_user["id"], risk_id, data)
+
+@router.delete("/risks/{risk_id}")
+async def delete_risk(risk_id: str, current_user: dict = Depends(get_current_user)):
+    delete_record("risks", current_user["id"], risk_id)
+    return {"message": "Risk deleted"}

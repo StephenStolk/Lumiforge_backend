@@ -1,70 +1,62 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from typing import Optional, List
+
+# control_router = APIRouter(tags=["Controls"])
+# _store: dict = {}
+
+# @control_router.get("/frameworks")
+# async def list_frameworks():
+#     return {"frameworks": ["SOC2","GDPR","ISO27001","HIPAA","PCI-DSS","NIST"]}
+
+from fastapi import APIRouter, Depends, Query
+from typing import Optional
 from datetime import datetime
-from app.core.supabase import sb_insert, sb_select, sb_update
-from app.core.auth import require_auth
-import uuid
+from backend.app.core.deps import get_current_user
+from backend.app.core.schema import ControlCreate, ControlUpdate, EvidenceCreate
+from backend.app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
 
-control_router = APIRouter(tags=["Controls"])
-_store: dict = {}
+router = APIRouter()
 
-class Control(BaseModel):
-    name: str
-    description: str = ""
-    framework: str = "SOC2"
-    control_id: str = ""
-    category: str = "General"
-    status: str = "not_implemented"
-    owner: str = ""
-    linked_risks: List[str] = []
+@router.post("/controls")
+async def create_control(control: ControlCreate, current_user: dict = Depends(get_current_user)):
+    data = control.model_dump()
+    data["updated_at"] = datetime.utcnow().isoformat()
+    return create_record("controls", current_user["id"], data)
 
-class Evidence(BaseModel):
-    control_id: str
-    title: str
-    description: str = ""
-    evidence_type: str = "screenshot"
+@router.get("/controls")
+async def get_controls(
+    framework: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    current_user: dict = Depends(get_current_user)
+):
+    filters = {}
+    if framework:
+        filters["framework"] = framework
+    if status:
+        filters["status"] = status
+    return list_records("controls", current_user["id"], extra_filters=filters)
 
-@control_router.post("/")
-async def create_control(control: Control, user: dict = Depends(require_auth)):
-    ctrl_id = str(uuid.uuid4())
-    record = {
-        "id": ctrl_id, "user_id": user["id"],
-        "created_at": datetime.now().isoformat(), **control.dict()
-    }
-    persisted = sb_insert("controls", record)
-    if not persisted:
-        _store[ctrl_id] = record
-    return record
+@router.get("/controls/{control_id}")
+async def get_control(control_id: str, current_user: dict = Depends(get_current_user)):
+    return get_record("controls", current_user["id"], control_id)
 
-@control_router.get("/")
-async def list_controls(framework: Optional[str] = None, status: Optional[str] = None, user: dict = Depends(require_auth)):
-    rows = sb_select("controls", {"user_id": user["id"]})
-    items = rows if rows else list(_store.values())
-    if framework: items = [c for c in items if c.get("framework") == framework]
-    if status: items = [c for c in items if c.get("status") == status]
-    by_status: dict = {}
-    for c in items:
-        s = c.get("status", "not_implemented")
-        by_status[s] = by_status.get(s, 0) + 1
-    return {"controls": items, "total": len(items), "by_status": by_status}
+@router.patch("/controls/{control_id}")
+async def update_control(control_id: str, control: ControlUpdate, current_user: dict = Depends(get_current_user)):
+    data = control.model_dump(exclude_unset=True)
+    data["updated_at"] = datetime.utcnow().isoformat()
+    return update_record("controls", current_user["id"], control_id, data)
 
-@control_router.put("/{control_id}/status")
-async def update_status(control_id: str, status: str, notes: str = "", user: dict = Depends(require_auth)):
-    patch = {"status": status, "notes": notes, "updated_at": datetime.now().isoformat()}
-    updated = sb_update("controls", control_id, patch)
-    if updated: return updated
-    if control_id in _store:
-        _store[control_id].update(patch); return _store[control_id]
-    return {"error": "Control not found"}
+@router.delete("/controls/{control_id}")
+async def delete_control(control_id: str, current_user: dict = Depends(get_current_user)):
+    delete_record("controls", current_user["id"], control_id)
+    return {"message": "Control deleted"}
 
-@control_router.post("/{control_id}/evidence")
-async def add_evidence(control_id: str, evidence: Evidence, user: dict = Depends(require_auth)):
-    ev_id = str(uuid.uuid4())
-    record = {"id": ev_id, "user_id": user["id"], "created_at": datetime.now().isoformat(), **evidence.dict()}
-    sb_insert("evidence", record)
-    return record
+# ---- Evidence (nested under controls) ----
+@router.post("/controls/{control_id}/evidence")
+async def add_evidence(control_id: str, evidence: EvidenceCreate, current_user: dict = Depends(get_current_user)):
+    get_record("controls", current_user["id"], control_id)  # verify ownership
+    data = evidence.model_dump()
+    data["control_id"] = control_id
+    return create_record("evidence", current_user["id"], data)
 
-@control_router.get("/frameworks")
-async def list_frameworks():
-    return {"frameworks": ["SOC2","GDPR","ISO27001","HIPAA","PCI-DSS","NIST"]}
+@router.get("/controls/{control_id}/evidence")
+async def list_evidence(control_id: str, current_user: dict = Depends(get_current_user)):
+    return list_records("evidence", current_user["id"], extra_filters={"control_id": control_id})

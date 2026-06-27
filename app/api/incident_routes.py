@@ -1,73 +1,61 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from typing import Optional, List
+
+# incident_router = APIRouter(tags=["Incident Management"])
+# _store: dict = {}
+
+from fastapi import APIRouter, Depends, Query
+from typing import Optional
 from datetime import datetime
-from app.core.supabase import sb_insert, sb_select, sb_update
-from app.core.auth import require_auth
-import uuid
+from backend.app.core.deps import get_current_user
+from backend.app.core.schema import IncidentCreate, IncidentUpdate
+from backend.app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
 
-incident_router = APIRouter(tags=["Incident Management"])
-_store: dict = {}
+router = APIRouter()
 
-class Incident(BaseModel):
-    title: str
-    description: str = ""
-    severity: str = "P3"
-    category: str = "other"
-    affected_systems: List[str] = []
-    reported_by: str = ""
-    frameworks_impacted: List[str] = []
+SEVERITY_LABELS = {"P1": "Critical", "P2": "High", "P3": "Medium", "P4": "Low"}
 
-class IncidentUpdate(BaseModel):
-    status: Optional[str] = None
-    response_actions: Optional[List[str]] = None
-    notes: Optional[str] = None
-    assignee: Optional[str] = None
+@router.post("/incidents")
+async def create_incident(incident: IncidentCreate, current_user: dict = Depends(get_current_user)):
+    data = incident.model_dump()
+    data["severity_label"] = SEVERITY_LABELS.get(incident.severity, "Medium")
+    data["timeline"] = [{
+        "event": "Incident reported",
+        "timestamp": datetime.utcnow().isoformat()
+    }]
+    return create_record("incidents", current_user["id"], data)
 
-@incident_router.post("/")
-async def log_incident(incident: Incident, user: dict = Depends(require_auth)):
-    incident_id = str(uuid.uuid4())
-    severity_map = {"P1": "CRITICAL", "P2": "HIGH", "P3": "MEDIUM", "P4": "LOW"}
-    record = {
-        "id": incident_id, "user_id": user["id"],
-        "created_at": datetime.now().isoformat(),
-        "status": "open",
-        "severity_label": severity_map.get(incident.severity, "MEDIUM"),
-        "response_actions": [],
-        "timeline": [{"event": "Incident logged", "timestamp": datetime.now().isoformat()}],
-        **incident.dict()
-    }
-    persisted = sb_insert("incidents", record)
-    if not persisted:
-        _store[incident_id] = record
-    return record
-
-@incident_router.get("/")
-async def list_incidents(status: Optional[str] = None, user: dict = Depends(require_auth)):
-    rows = sb_select("incidents", {"user_id": user["id"]})
-    items = rows if rows else list(_store.values())
+@router.get("/incidents")
+async def get_incidents(
+    status: Optional[str] = Query(None),
+    severity: Optional[str] = Query(None),
+    current_user: dict = Depends(get_current_user)
+):
+    filters = {}
     if status:
-        items = [i for i in items if i.get("status") == status]
-    return {"incidents": items, "total": len(items)}
+        filters["status"] = status
+    if severity:
+        filters["severity"] = severity
+    return list_records("incidents", current_user["id"], extra_filters=filters)
 
-@incident_router.put("/{incident_id}")
-async def update_incident(incident_id: str, update: IncidentUpdate, user: dict = Depends(require_auth)):
-    patch = {k: v for k, v in update.dict().items() if v is not None}
-    updated = sb_update("incidents", incident_id, patch)
-    if updated:
-        return updated
-    if incident_id in _store:
-        _store[incident_id].update(patch)
-        return _store[incident_id]
-    return {"error": "Incident not found"}
+@router.get("/incidents/{incident_id}")
+async def get_incident(incident_id: str, current_user: dict = Depends(get_current_user)):
+    return get_record("incidents", current_user["id"], incident_id)
 
-@incident_router.get("/metrics")
-async def incident_metrics(user: dict = Depends(require_auth)):
-    rows = sb_select("incidents", {"user_id": user["id"]})
-    items = rows if rows else list(_store.values())
-    return {
-        "total": len(items),
-        "open": len([i for i in items if i.get("status") == "open"]),
-        "resolved": len([i for i in items if i.get("status") == "resolved"]),
-        "by_severity": {s: len([i for i in items if i.get("severity") == s]) for s in ["P1","P2","P3","P4"]}
-    }
+@router.patch("/incidents/{incident_id}")
+async def update_incident(incident_id: str, incident: IncidentUpdate, current_user: dict = Depends(get_current_user)):
+    data = incident.model_dump(exclude_unset=True)
+
+    if "status" in data:
+        existing = get_record("incidents", current_user["id"], incident_id)
+        timeline = existing.get("timeline", [])
+        timeline.append({
+            "event": f"Status changed to {data['status']}",
+            "timestamp": datetime.utcnow().isoformat()
+        })
+        data["timeline"] = timeline
+
+    return update_record("incidents", current_user["id"], incident_id, data)
+
+@router.delete("/incidents/{incident_id}")
+async def delete_incident(incident_id: str, current_user: dict = Depends(get_current_user)):
+    delete_record("incidents", current_user["id"], incident_id)
+    return {"message": "Incident deleted"}

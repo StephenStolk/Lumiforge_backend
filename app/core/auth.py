@@ -4,8 +4,8 @@ Routes decorated with `Depends(require_auth)` are protected.
 In development mode (app_env=development), auth is bypassed with a mock user.
 """
 from fastapi import Header, HTTPException, Depends
-from app.core.supabase import verify_jwt
-from app.core.config import settings
+from backend.app.core.supabase import verify_jwt
+from backend.app.core.config import settings
 from typing import Optional
 
 MOCK_USER = {"id": "dev-user-001", "email": "dev@lumiforge.local"}

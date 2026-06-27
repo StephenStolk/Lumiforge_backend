@@ -18,17 +18,17 @@ class Settings(BaseSettings):
     pinecone_api_key: str
     pinecone_index_name: str = "compliance-copilot"
 
-    # Supabase
+    # Supabase — supabase_service_key is what supabase.py reads
     supabase_url: str = ""
-    supabase_service_key: str = ""    # service role key (bypasses RLS — backend only)
-    supabase_anon_key: str = ""       # anon key (for JWT verification)
+    supabase_service_key: str = ""   # was "supabase_key" — fixed to match supabase.py
+    supabase_anon_key: str = "" 
 
-    # Solana devnet
+    # Solana
     solana_rpc_url: str = "https://api.devnet.solana.com"
 
     # App
-    app_env: str = "development"      # development | production
-    cors_origins: str = "*"           # comma-separated in prod e.g. "https://lumiforge.vercel.app"
+    app_env: str = "development"
+    cors_origins: str = "*"
 
     class Config:
         env_file = ".env"

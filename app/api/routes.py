@@ -1,25 +1,28 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from pydantic import BaseModel
-from app.services.document_service import extract_text_from_pdf, chunk_text, hash_document
-from app.rag.embeddings import generate_embeddings
-from app.rag.vector_store import upsert_chunk
-from app.agents.compliance_agent import run_compliance_analysis
-from app.blockchain.solana_service import store_audit_record, verify_document_on_chain
-from app.core.supabase import sb_insert, sb_select
-from app.core.auth import require_auth
-import uuid, hashlib
+from backend.app.services.document_service import extract_text_from_pdf, chunk_text, hash_document
+from backend.app.rag.embeddings import generate_embeddings
+from backend.app.rag.vector_store import upsert_chunk
+from backend.app.agents.compliance_agent import run_compliance_analysis
+from backend.app.blockchain.solana_service import store_audit_record, verify_document_on_chain
+from backend.app.core.auth import require_auth
+from backend.app.core.supabase import sb_insert, sb_select
+import hashlib
 
 router = APIRouter()
 
-# In-memory fallback when Supabase not configured
+# In-memory fallback only used if Supabase insert fails (keeps the demo usable
+# even with Supabase misconfigured, mirroring the resilience pattern already
+# used in compliance_agent.py's model fallback chain)
 _doc_store: dict = {}
 
 class AnalyzeRequest(BaseModel):
     document_id: str
     query: str = ""
 
-
 def _shape_response(result: dict, tx_id: str, document_id: str, query: str) -> dict:
+    """Maps compliance_agent's raw LLM JSON onto the richer analysis_results
+    schema (framework_results, compliance_score, etc.)."""
     overall_status = result.get("status", "WARNING")
     compliance_score = result.get("overall_score", 0)
     summary = result.get("explanation", "")
@@ -59,43 +62,55 @@ def _shape_response(result: dict, tx_id: str, document_id: str, query: str) -> d
         "issues": issues,
     }
 
-
 @router.post("/upload")
-async def upload_document(file: UploadFile = File(...), user: dict = Depends(require_auth)):
+async def upload_document(
+    file: UploadFile = File(...),
+    user: dict = Depends(require_auth)
+):
     if not file.filename.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files supported")
+
     content = await file.read()
     text = extract_text_from_pdf(content)
+
     if not text:
         raise HTTPException(status_code=400, detail="Could not extract text from PDF")
 
     chunks = chunk_text(text)
     doc_hash = hash_document(content)
-    doc_id = str(uuid.uuid4())
 
-    embeddings = generate_embeddings(chunks)
-    upsert_chunk(doc_id, chunks, embeddings)
-
-    doc_record = {
-        "id": doc_id,
+    # Persist to Supabase documents table (sb_insert lets the DB generate the UUID)
+    doc_record = sb_insert("documents", {
         "user_id": user["id"],
         "filename": file.filename,
         "hash": doc_hash,
         "chunk_count": len(chunks),
-        "text_preview": text[:500],
-    }
+        "text_preview": text[:500]
+    })
 
-    # Persist to Supabase, fallback to memory
-    persisted = sb_insert("documents", doc_record)
-    if not persisted:
+    if doc_record is not None:
+        doc_id = doc_record["id"]
+    else:
+        # Supabase unavailable — fall back to memory so the demo still works
+        import uuid
+        doc_id = str(uuid.uuid4())
         _doc_store[doc_id] = {"filename": file.filename, "hash": doc_hash, "chunks": chunks}
 
-    return {"document_id": doc_id, "filename": file.filename, "hash": doc_hash, "chunk_count": len(chunks)}
+    embeddings = generate_embeddings(chunks)
+    upsert_chunk(doc_id, chunks, embeddings)
 
+    return {
+        "document_id": doc_id,
+        "filename": file.filename,
+        "hash": doc_hash,
+        "chunk_count": len(chunks)
+    }
 
 @router.post("/analyze")
-async def analyze_compliance(request: AnalyzeRequest, user: dict = Depends(require_auth)):
-    # Get doc hash from Supabase or fallback store
+async def analyze_compliance(
+    request: AnalyzeRequest,
+    user: dict = Depends(require_auth)
+):
     rows = sb_select("documents", {"id": request.document_id, "user_id": user["id"]})
     if rows:
         doc_hash = rows[0]["hash"]
@@ -111,7 +126,6 @@ async def analyze_compliance(request: AnalyzeRequest, user: dict = Depends(requi
 
     # Persist analysis result to Supabase
     sb_insert("analysis_results", {
-        "id": str(uuid.uuid4()),
         "user_id": user["id"],
         "document_id": request.document_id,
         "query": request.query,
@@ -124,8 +138,16 @@ async def analyze_compliance(request: AnalyzeRequest, user: dict = Depends(requi
         "recommendations": shaped["recommendations"],
     })
 
-    return shaped
+    # Also log as an agent run for the unified /api/mcp/history view
+    sb_insert("agent_runs", {
+        "user_id": user["id"],
+        "agent": "compliance_analyzer",
+        "input": {"query": request.query, "document_id": request.document_id},
+        "output": shaped,
+        "model_used": result.get("_model_used", "unknown"),
+    })
 
+    return shaped
 
 @router.get("/verify/{document_id}")
 async def verify_document(document_id: str, user: dict = Depends(require_auth)):
@@ -136,18 +158,15 @@ async def verify_document(document_id: str, user: dict = Depends(require_auth)):
     on_chain = verify_document_on_chain(doc_hash)
     return {"document_id": document_id, "hash": doc_hash, **on_chain}
 
-
 @router.get("/documents")
 async def list_documents(user: dict = Depends(require_auth)):
     rows = sb_select("documents", {"user_id": user["id"]})
     if rows:
         return {"documents": rows}
-    # Fallback to memory
     return {"documents": [
         {"id": k, "filename": v["filename"], "hash": v["hash"]}
         for k, v in _doc_store.items()
     ]}
-
 
 @router.get("/analysis-history")
 async def analysis_history(user: dict = Depends(require_auth)):

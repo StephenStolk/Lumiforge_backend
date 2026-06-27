@@ -1,56 +1,32 @@
+
+# employee_router = APIRouter(tags=["Employees"])
+# _store: dict = {}
+
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from typing import Optional, List
-from datetime import datetime
-from app.core.supabase import sb_insert, sb_select, sb_update
-from app.core.auth import require_auth
-import uuid
+from backend.app.core.deps import get_current_user
+from backend.app.core.schema import EmployeeCreate, EmployeeUpdate
+from backend.app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
 
-employee_router = APIRouter(tags=["Employees"])
-_store: dict = {}
+router = APIRouter()
 
-ONBOARDING_TASKS = [
-    {"task": "Sign NDA", "category": "legal"},
-    {"task": "Complete security training", "category": "training"},
-    {"task": "Enable MFA on all accounts", "category": "security"},
-    {"task": "Review acceptable use policy", "category": "policy"},
-    {"task": "Setup hardware encryption", "category": "security"},
-    {"task": "Background check completed", "category": "hr"},
-    {"task": "Access provisioning review", "category": "access"},
-]
+@router.post("/employees")
+async def create_employee(employee: EmployeeCreate, current_user: dict = Depends(get_current_user)):
+    return create_record("employees", current_user["id"], employee.model_dump())
 
-class Employee(BaseModel):
-    name: str
-    email: str
-    department: str = ""
-    role: str = ""
-    manager: str = ""
-    start_date: str = ""
+@router.get("/employees")
+async def get_employees(current_user: dict = Depends(get_current_user)):
+    return list_records("employees", current_user["id"])
 
-@employee_router.post("/")
-async def create_employee(emp: Employee, user: dict = Depends(require_auth)):
-    emp_id = str(uuid.uuid4())
-    tasks = [{"id": str(uuid.uuid4()), **t, "completed": False} for t in ONBOARDING_TASKS]
-    record = {
-        "id": emp_id, "user_id": user["id"],
-        "created_at": datetime.now().isoformat(),
-        "onboarding_tasks": tasks, "onboarding_complete": False,
-        **emp.dict()
-    }
-    persisted = sb_insert("employees", record)
-    if not persisted:
-        _store[emp_id] = record
-    return record
+@router.get("/employees/{employee_id}")
+async def get_employee(employee_id: str, current_user: dict = Depends(get_current_user)):
+    return get_record("employees", current_user["id"], employee_id)
 
-@employee_router.get("/")
-async def list_employees(user: dict = Depends(require_auth)):
-    rows = sb_select("employees", {"user_id": user["id"]})
-    return {"employees": rows if rows else list(_store.values())}
+@router.patch("/employees/{employee_id}")
+async def update_employee(employee_id: str, employee: EmployeeUpdate, current_user: dict = Depends(get_current_user)):
+    data = employee.model_dump(exclude_unset=True)
+    return update_record("employees", current_user["id"], employee_id, data)
 
-@employee_router.put("/{employee_id}")
-async def update_employee(employee_id: str, data: dict, user: dict = Depends(require_auth)):
-    updated = sb_update("employees", employee_id, data)
-    if updated: return updated
-    if employee_id in _store:
-        _store[employee_id].update(data); return _store[employee_id]
-    return {"error": "Employee not found"}
+@router.delete("/employees/{employee_id}")
+async def delete_employee(employee_id: str, current_user: dict = Depends(get_current_user)):
+    delete_record("employees", current_user["id"], employee_id)
+    return {"message": "Employee deleted"}

@@ -1,45 +1,35 @@
+
+# vendor_router = APIRouter(tags=["Vendor Management"])
+# _store: dict = {}
+
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from typing import Optional, List
 from datetime import datetime, timedelta
-from app.core.supabase import sb_insert, sb_select, sb_update
-from app.core.auth import require_auth
-import uuid
+from backend.app.core.deps import get_current_user
+from backend.app.core.schema import VendorCreate, VendorUpdate
+from backend.app.services.crud_service import create_record, list_records, get_record, update_record, delete_record
 
-vendor_router = APIRouter(tags=["Vendor Management"])
-_store: dict = {}
+router = APIRouter()
 
-class Vendor(BaseModel):
-    name: str
-    category: str = "saas"
-    risk_tier: str = "medium"
-    data_access: List[str] = []
-    contact_email: str = ""
-    review_frequency_days: int = 365
+@router.post("/vendors")
+async def create_vendor(vendor: VendorCreate, current_user: dict = Depends(get_current_user)):
+    data = vendor.model_dump()
+    data["next_review_date"] = (datetime.utcnow() + timedelta(days=vendor.review_frequency_days)).isoformat()
+    return create_record("vendors", current_user["id"], data)
 
-@vendor_router.post("/")
-async def add_vendor(vendor: Vendor, user: dict = Depends(require_auth)):
-    vendor_id = str(uuid.uuid4())
-    record = {
-        "id": vendor_id, "user_id": user["id"],
-        "created_at": datetime.now().isoformat(), "status": "active",
-        "next_review_date": (datetime.now() + timedelta(days=vendor.review_frequency_days)).isoformat(),
-        **vendor.dict()
-    }
-    persisted = sb_insert("vendors", record)
-    if not persisted:
-        _store[vendor_id] = record
-    return record
+@router.get("/vendors")
+async def get_vendors(current_user: dict = Depends(get_current_user)):
+    return list_records("vendors", current_user["id"])
 
-@vendor_router.get("/")
-async def list_vendors(user: dict = Depends(require_auth)):
-    rows = sb_select("vendors", {"user_id": user["id"]})
-    return {"vendors": rows if rows else list(_store.values())}
+@router.get("/vendors/{vendor_id}")
+async def get_vendor(vendor_id: str, current_user: dict = Depends(get_current_user)):
+    return get_record("vendors", current_user["id"], vendor_id)
 
-@vendor_router.put("/{vendor_id}")
-async def update_vendor(vendor_id: str, data: dict, user: dict = Depends(require_auth)):
-    updated = sb_update("vendors", vendor_id, data)
-    if updated: return updated
-    if vendor_id in _store:
-        _store[vendor_id].update(data); return _store[vendor_id]
-    return {"error": "Vendor not found"}
+@router.patch("/vendors/{vendor_id}")
+async def update_vendor(vendor_id: str, vendor: VendorUpdate, current_user: dict = Depends(get_current_user)):
+    data = vendor.model_dump(exclude_unset=True)
+    return update_record("vendors", current_user["id"], vendor_id, data)
+
+@router.delete("/vendors/{vendor_id}")
+async def delete_vendor(vendor_id: str, current_user: dict = Depends(get_current_user)):
+    delete_record("vendors", current_user["id"], vendor_id)
+    return {"message": "Vendor deleted"}

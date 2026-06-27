@@ -6,10 +6,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
-from app.core.config import settings
-from app.core.supabase import sb_insert
-from app.core.auth import require_auth
-from app.agents.compliance_agent import (
+from backend.app.core.config import settings
+from backend.app.core.supabase import sb_insert
+from backend.app.core.auth import require_auth
+from backend.app.agents.compliance_agent import (
     run_smart_control_suggestions, run_ai_auditor,
     run_natural_language_query, run_gap_detection
 )
@@ -90,6 +90,6 @@ async def list_agents():
 @mcp_router.get("/history")
 async def agent_history(user: dict = Depends(require_auth)):
     """Return past agent runs for this user."""
-    from app.core.supabase import sb_select
+    from backend.app.core.supabase import sb_select
     rows = sb_select("agent_runs", {"user_id": user["id"]}, limit=50)
     return {"runs": rows, "total": len(rows)}

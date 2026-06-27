@@ -5,7 +5,7 @@ Supabase client — used for persisting all data:
   - auth: JWT verification for protected routes
 """
 from supabase import create_client, Client
-from app.core.config import settings
+from backend.app.core.config import settings
 import logging
 
 logger = logging.getLogger(__name__)
